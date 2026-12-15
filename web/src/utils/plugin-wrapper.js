@@ -19,9 +19,9 @@ axios.interceptors.request.use(
   config => {
     // 如果请求URL包含u.y.qq.com或c.y.qq.com，自动转换为代理路径
     if (config.url.includes('u.y.qq.com/cgi-bin/musicu.fcg')) {
-      // 转换为 /musicu 代理路径
-      const params = config.url.split('?')[1];
-      config.url = `/musicu?${params}`;
+      // 转换为 /musicu 代理路径；插件里的地址不带 query，别拼出 ?undefined
+      const query = config.url.split('?')[1];
+      config.url = query ? `/musicu?${query}` : '/musicu';
     } else if (config.url.includes('u.y.qq.com')) {
       // 转换为 /qqapi 代理路径
       config.url = config.url.replace('https://u.y.qq.com', '/qqapi');
@@ -167,9 +167,25 @@ async function createSandbox() {
 
 // 创建默认插件实例
 const defaultPlugin = new Plugin(qqJsContent, './qq.js');
+const pluginInstance = defaultPlugin.instance;
+
+// 包一层搜索：插件内部报错时不要把异常当成"空结果"吞掉，交给上层重试/提示
+const safeSearch = async (keyword, page = 1, type = 'music') => {
+  const result = await pluginInstance.search(keyword, page, type);
+  if (!result || typeof result !== 'object') {
+    throw new Error('搜索接口返回结构异常');
+  }
+  const data = Array.isArray(result.data) ? result.data : [];
+  return {
+    total: typeof result.total === 'number' ? result.total : data.length,
+    data,
+    isEnd: !!result.isEnd,
+  };
+};
 
 // 导出默认插件实例和createSandbox函数
 export default {
-  ...defaultPlugin.instance,
+  ...pluginInstance,
+  search: safeSearch,
   createSandbox,
 };

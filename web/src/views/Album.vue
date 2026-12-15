@@ -57,6 +57,7 @@ const searchTerm = ref('');
 const isEnd = ref(false);
 const currentPage = ref(1);
 const isLoading = ref(false);
+const errorMessage = ref('');
 // 检查是否需要自动加载更多（内容未填满视口时）
 const checkAndLoadMore = () => {
   const container = document.querySelector('.singer-grid');
@@ -100,10 +101,11 @@ const initPage = () => {
   fetchSingerList();
 };
 
-// 获取分类下的歌手列表
+// 获取分类下的专辑列表
 const fetchSingerList = async () => {
   if (isLoading.value || isEnd.value) return;
   isLoading.value = true;
+  errorMessage.value = '';
   try {
     const searchData = await api.search(selectedCategory.value, currentPage.value, 'album');
     isEnd.value = searchData.isEnd || false;
@@ -114,15 +116,25 @@ const fetchSingerList = async () => {
     if (newData.length > 0) {
       currentPage.value++;
     } else {
+      // 空结果既可能是"到底了"也可能是被限流，停住但不锁死，留给用户重试
       isEnd.value = true;
+      if (!singerList.value.length) errorMessage.value = t('common.loadFailed');
     }
   } catch (error) {
-    console.error('获取歌手列表失败:', error);
+    console.error('获取专辑列表失败:', error);
+    errorMessage.value = error?.message || t('common.loadFailed');
+    isEnd.value = true;
   } finally {
     isLoading.value = false;
     // 加载完成后检查是否需要继续填充
     checkAndLoadMore();
   }
+};
+
+const retry = () => {
+  isEnd.value = false;
+  errorMessage.value = '';
+  fetchSingerList();
 };
 // 播放歌曲
 const playSong = song => {
@@ -145,6 +157,8 @@ const playAllSongs = () => {
 const changeCategory = key => {
   singerList.value = [];
   currentPage.value = 1;
+  isEnd.value = false;
+  errorMessage.value = '';
   fetchSingerList();
 };
 
@@ -183,7 +197,11 @@ const goToAlbumDetail = album => {
           <h3 class="singer-name">{{ singer.title }}</h3>
         </div>
         <div v-if="singerList.length === 0 && !isLoading.value" class="empty-tip">
-          {{ t('album.noSingerFound') }}
+          <template v-if="errorMessage">
+            <span class="status-text">{{ t('common.loadFailed') }}</span>
+            <button class="retry-btn" @click.stop="retry">{{ t('common.retry') }}</button>
+          </template>
+          <template v-else>{{ t('common.noData') }}</template>
         </div>
       </div>
     </div>
@@ -486,6 +504,11 @@ const goToAlbumDetail = album => {
   border-radius: 8px;
   margin-bottom: 24px;
   transition: background-color 0.3s;
+  /* 覆盖全局 .category-nav 的 position:absolute，否则分类栏会压住列表 */
+  position: static;
+  top: auto;
+  right: auto;
+  left: auto;
 }
 
 .category-nav > div {
@@ -546,5 +569,30 @@ const goToAlbumDetail = album => {
   height: 100%;
   padding-top: 118px;
   overflow: auto;
+}
+
+.empty-tip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 32px 0;
+  color: var(--theme-text-secondary, #999);
+  font-size: 14px;
+}
+
+.retry-btn {
+  padding: 4px 14px;
+  border: 1px solid var(--theme-border, #d9d9d9);
+  border-radius: 14px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.retry-btn:hover {
+  border-color: var(--theme-accent-primary, #1890ff);
+  color: var(--theme-accent-primary, #1890ff);
 }
 </style>

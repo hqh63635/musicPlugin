@@ -30,24 +30,97 @@ export async function getMediaSource(song, quality = 'standard', apiSource = 'pl
   return result;
 }
 
+// ============ 搜索侧缓存 / 并发合并 / 退避重试 ============
+// QQ 搜索接口带软限流：超阈值时不报错、只把 list 返回空数组。
+// 所以"空结果"不能当成"没结果"，必须重试；同时用缓存把重复请求吃掉。
+const SEARCH_CACHE_TTL = 5 * 60 * 1000;
+const searchCache = new Map();
+const searchInflight = new Map();
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+const readCache = (key, ttl = SEARCH_CACHE_TTL) => {
+  const hit = searchCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.time > ttl) {
+    searchCache.delete(key);
+    return null;
+  }
+  return hit.value;
+};
+
+const writeCache = (key, value) => {
+  searchCache.set(key, { time: Date.now(), value });
+  if (searchCache.size > 200) {
+    const oldest = [...searchCache.entries()].sort((a, b) => a[1].time - b[1].time)[0];
+    if (oldest) searchCache.delete(oldest[0]);
+  }
+  return value;
+};
+
+// 同一个 key 的并发请求合并成一次，避免一进页面就打满配额
+const dedupe = async (key, task) => {
+  if (searchInflight.has(key)) return searchInflight.get(key);
+  const running = task();
+  searchInflight.set(key, running);
+  try {
+    return await running;
+  } finally {
+    searchInflight.delete(key);
+  }
+};
+
 /**
  * 搜索音乐相关内容
  * @param {string} keyword - 搜索关键词
  * @param {number} page - 页码
  * @param {string} type - 搜索类型：music(歌曲), album(专辑), artist(艺术家), sheet(歌单), lyric(歌词)
+ * @param {Object} options - force: 跳过缓存
  * @returns {Promise<Object>} 搜索结果
  */
-export async function search(keyword, page = 1, type = 'music') {
-  try {
-    if (!keyword || typeof keyword !== 'string') {
-      console.error('搜索失败: 关键词不能为空且必须是字符串');
-      return { total: 0, data: [] };
-    }
-    return await plugin.search(keyword, page, type);
-  } catch (error) {
-    console.error('搜索失败:', error);
-    return { total: 0, data: [] };
+export async function search(keyword, page = 1, type = 'music', options = {}) {
+  if (!keyword || typeof keyword !== 'string') {
+    throw new Error('搜索关键词不能为空');
   }
+  const normalized = keyword.trim();
+  const key = `search:${type}:${page}:${normalized}`;
+
+  if (!options.force) {
+    const cached = readCache(key);
+    if (cached) return cached;
+  }
+
+  return dedupe(key, async () => {
+    // 限流冷却实测在 20 秒左右，重试间隔要能覆盖它
+    const delays = [0, 2500, 6000];
+    let lastError = null;
+
+    for (let attempt = 0; attempt < delays.length; attempt++) {
+      if (delays[attempt]) await sleep(delays[attempt]);
+      try {
+        const result = await plugin.search(normalized, page, type);
+        const data = Array.isArray(result?.data) ? result.data : [];
+        // 结构异常说明插件内部报错被吞了，重试
+        if (!result || !Array.isArray(result.data)) {
+          lastError = new Error('搜索接口返回结构异常');
+          continue;
+        }
+        // 第一页空结果大概率是限流，给一次重试机会
+        if (!data.length && page === 1 && attempt < delays.length - 1) {
+          lastError = new Error('搜索返回空结果，可能被限流');
+          continue;
+        }
+        return writeCache(key, {
+          total: typeof result.total === 'number' ? result.total : data.length,
+          data,
+          isEnd: !!result.isEnd,
+        });
+      } catch (error) {
+        lastError = error;
+        console.warn(`搜索第 ${attempt + 1} 次失败:`, error?.message);
+      }
+    }
+    throw lastError || new Error('搜索接口暂无响应，请稍后重试');
+  });
 }
 
 /**
@@ -583,49 +656,65 @@ export const getSingerCategories = async () => {
  * @param {number} params.pageNo - 页码
  */
 export const getSingerList = async (params = {}) => {
-  try {
-    const { area = -100, sex = -100, genre = -100, index = -100, pageNo = 1 } = params;
-    const timestamp = new Date().getTime();
-    const url = `/qqmusic/cgi-bin/musicu.fcg?_=${timestamp}`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: new URLSearchParams({
-        data: JSON.stringify({
-          comm: { ct: 24, cv: 0 },
-          singerList: {
-            module: 'Music.SingerListServer',
-            method: 'get_singer_list',
-            param: {
-              area: Number(area),
-              sex: Number(sex),
-              genre: Number(genre),
-              index: Number(index),
-              sin: (pageNo - 1) * 80,
-              cur_page: Number(pageNo),
+  const { area = -100, sex = -100, genre = -100, index = -100, pageNo = 1 } = params;
+  // 热门歌手用 index=-100，该组合才返回数据；index=0 会返回空
+  const key = `singer:${area}:${sex}:${genre}:${index}:${pageNo}`;
+  const cached = readCache(key);
+  if (cached) return cached;
+
+  return dedupe(key, async () => {
+    const delays = [0, 2000, 5000];
+    let lastError = null;
+    for (let attempt = 0; attempt < delays.length; attempt++) {
+      if (delays[attempt]) await sleep(delays[attempt]);
+      try {
+        const response = await fetch('/musicu', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(15000),
+          body: JSON.stringify({
+            comm: { ct: 24, cv: 0 },
+            singerList: {
+              module: 'Music.SingerListServer',
+              method: 'get_singer_list',
+              param: {
+                area: Number(area),
+                sex: Number(sex),
+                genre: Number(genre),
+                index: Number(index),
+                sin: (pageNo - 1) * 80,
+                cur_page: Number(pageNo),
+              },
             },
-          },
-        }),
-      }),
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
+          }),
+        });
+        if (!response.ok) throw new Error(`歌手列表请求失败 (${response.status})`);
+        const data = await response.json();
+        const payload = data?.singerList?.data;
+        if (!payload) throw new Error('歌手列表接口返回结构异常');
+        const list = (payload.singerlist || []).map(item => ({
+          id: item.singerMID || item.singer_id,
+          singerMID: item.singerMID,
+          singer_id: item.singer_id,
+          name: item.singer_name,
+          avatar: (item.singer_pic || '').replace(/^http:/, 'https:'),
+        }));
+        if (!list.length && attempt < delays.length - 1) {
+          lastError = new Error('歌手列表返回空结果，可能被限流');
+          continue;
+        }
+        return writeCache(key, {
+          list,
+          total: payload.total || 0,
+          curPage: payload.cur_page || pageNo,
+        });
+      } catch (error) {
+        lastError = error;
+        console.warn(`获取歌手列表第 ${attempt + 1} 次失败:`, error?.message);
+      }
     }
-
-    const data = await response.json();
-    const singerData = data.singerList?.data || {};
-    return {
-      list: singerData.singerlist || [],
-      total: singerData.total || 0,
-      curPage: singerData.cur_page || 1,
-    };
-  } catch (error) {
-    console.error('获取歌手列表失败:', error);
-    return { list: [], total: 0, curPage: 1 };
-  }
+    throw lastError || new Error('歌手列表暂无响应，请稍后重试');
+  });
 };
 
 // 导出所有API方法
