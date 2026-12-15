@@ -1,11 +1,17 @@
 ﻿{
     "artistDetail": {
         "addSuccessBulk": "Successfully added {count} songs to the playlist",
+        "addSuccessSingle": "Added to playlist",
         "addToPlaylist": "Add to Playlist",
         "biography": "Biography",
         "genre": "Genre",
         "playAll": "Play All",
         "region": "Region"
+    },
+    "albumDetail": {
+        "name": "Album",
+        "artist": "Artist",
+        "publishDate": "Release Date"
     },
     "button": {
         "add": "Add to Playlist",

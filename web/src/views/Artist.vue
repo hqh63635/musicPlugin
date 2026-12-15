@@ -188,7 +188,7 @@ const goToArtistDetail = singer => {
           @click="goToArtistDetail(singer)"
         >
           <div class="singer-avatar">
-            <img :src="singer.avatar || defaultAvatar" :alt="singer.name" />
+            <img :src="singer.avatar || defaultAvatar" :alt="singer.name" loading="lazy" />
           </div>
           <h3 class="singer-name">{{ singer.name }}</h3>
         </div>

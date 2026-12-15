@@ -1,11 +1,17 @@
 ﻿{
     "artistDetail": {
         "addSuccessBulk": "成功添加{count}首歌曲到播放列表",
+        "addSuccessSingle": "已添加到播放列表",
         "addToPlaylist": "添加到播放列表",
         "biography": "歌手介绍",
         "genre": "流派",
         "playAll": "播放全部",
         "region": "地区"
+    },
+    "albumDetail": {
+        "name": "专辑名称",
+        "artist": "歌手",
+        "publishDate": "发行日期"
     },
     "button": {
         "add": "添加到播放列表",

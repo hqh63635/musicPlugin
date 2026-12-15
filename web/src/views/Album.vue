@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, watch } from 'vue';
+import { ref, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import api from '../services/api.js';
 import { useMusicStore } from '../store/music.js';
@@ -9,6 +9,11 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const musicStore = useMusicStore();
+
+// 默认封面：内联 SVG，避免依赖不存在的静态资源
+const defaultCover = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="140"><rect width="140" height="140" fill="#e8e8e8"/><circle cx="70" cy="70" r="26" fill="#bfbfbf"/><circle cx="70" cy="70" r="6" fill="#e8e8e8"/></svg>'
+)}`;
 
 // 艺术家信息
 const artist = ref({});
@@ -55,87 +60,106 @@ const singerList = ref([]);
 const isCategoryView = ref(false);
 const searchTerm = ref('');
 const isEnd = ref(false);
-const currentPage = ref(1);
 const isLoading = ref(false);
 const errorMessage = ref('');
-// 检查是否需要自动加载更多（内容未填满视口时）
-const checkAndLoadMore = () => {
-  const container = document.querySelector('.singer-grid');
-  if (!container) return;
+const offset = ref(0);
+const sentinel = ref(null);
+let observer = null;
+let requestTicket = 0;
 
-  const containerHeight = container.offsetHeight;
-  const viewportHeight = window.innerHeight;
-
-  // 当内容高度小于视口高度且有更多数据时继续加载
-  if (containerHeight < viewportHeight - 200 && !isLoading.value && !isEnd.value) {
-    fetchSingerList();
-  }
-};
-// 页面加载时初始化
-onMounted(() => {
-  initPage();
-  const observer = new IntersectionObserver(entries => {
-    if (entries[0].isIntersecting && !isLoading.value && !isEnd.value) {
-      fetchSingerList();
-    }
-  });
-  const loader = document.createElement('div');
-  document.querySelector('.singer-grid').appendChild(loader);
-  observer.observe(loader);
-
-  // 初始加载后检查是否需要填充内容
-  checkAndLoadMore();
-
-  return () => observer.disconnect();
+// 分类 id -> 歌手列表 index 参数：热门用 -100，A=1 … Z=26
+const CATEGORY_INDEX = { 热门: -100 };
+'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').forEach((letter, i) => {
+  CATEGORY_INDEX[letter] = i + 1;
 });
 
-// 监听路由变化
-watch(
-  () => route.params.id,
-  () => initPage()
-);
+// 每批取 4 位歌手（接口会返回约 30 张/人，size 参数不生效），一批约 120 张
+const BATCH_SINGER = 4;
+const PER_SINGER = 30;
+// 批次之间至少间隔 1.5 秒，避免 sentinel 一直可见时把接口连着打
+const LOAD_INTERVAL = 1500;
+let lastLoadAt = 0;
 
-// 初始化页面状态
-const initPage = () => {
-  // 判断是否为分类列表模式（无歌手ID参数）
-  fetchSingerList();
+const resetList = () => {
+  singerList.value = [];
+  offset.value = 0;
+  isEnd.value = false;
+  errorMessage.value = '';
 };
 
-// 获取分类下的专辑列表
-const fetchSingerList = async () => {
-  if (isLoading.value || isEnd.value) return;
+// QQ 没有全站专辑分类接口，这里按"歌手分类 -> 歌手专辑"聚合出专辑墙
+const fetchAlbumList = async (reset = false) => {
+  if (isLoading.value) return;
+  if (!reset && isEnd.value) return;
+  if (!reset && Date.now() - lastLoadAt < LOAD_INTERVAL) return;
+  if (reset) resetList();
+
+  const ticket = ++requestTicket;
+  const index = CATEGORY_INDEX[selectedCategory.value] ?? -100;
   isLoading.value = true;
   errorMessage.value = '';
-  try {
-    const searchData = await api.search(selectedCategory.value, currentPage.value, 'album');
-    isEnd.value = searchData.isEnd || false;
-    const newData = searchData.data || [];
-    singerList.value = [...singerList.value, ...newData];
 
-    // 只有当有新数据时才增加页码
-    if (newData.length > 0) {
-      currentPage.value++;
-    } else {
-      // 空结果既可能是"到底了"也可能是被限流，停住但不锁死，留给用户重试
-      isEnd.value = true;
-      if (!singerList.value.length) errorMessage.value = t('common.loadFailed');
+  try {
+    const res = await api.getAlbumWall({
+      index,
+      offset: offset.value,
+      batchSinger: BATCH_SINGER,
+      perSinger: PER_SINGER,
+    });
+    if (ticket !== requestTicket) return; // 已切换分类，丢弃过期结果
+    const batch = res.data || [];
+    const exist = new Set(singerList.value.map(item => item.albumMID));
+    const merged = [...singerList.value, ...batch.filter(item => !exist.has(item.albumMID))];
+    singerList.value = merged;
+    offset.value += BATCH_SINGER;
+    isEnd.value = !!res.isEnd || batch.length === 0;
+    if (!merged.length) {
+      errorMessage.value = t('common.loadFailed');
     }
   } catch (error) {
+    if (ticket !== requestTicket) return;
     console.error('获取专辑列表失败:', error);
     errorMessage.value = error?.message || t('common.loadFailed');
     isEnd.value = true;
   } finally {
-    isLoading.value = false;
-    // 加载完成后检查是否需要继续填充
-    checkAndLoadMore();
+    if (ticket === requestTicket) {
+      isLoading.value = false;
+      lastLoadAt = Date.now();
+    }
   }
 };
 
 const retry = () => {
   isEnd.value = false;
   errorMessage.value = '';
-  fetchSingerList();
+  fetchAlbumList(singerList.value.length === 0);
 };
+
+onMounted(() => {
+  fetchAlbumList(true);
+  observer = new IntersectionObserver(entries => {
+    if (entries[0].isIntersecting && !isLoading.value && !isEnd.value && !errorMessage.value) {
+      fetchAlbumList();
+    }
+  });
+  if (sentinel.value) observer.observe(sentinel.value);
+});
+
+onUnmounted(() => {
+  observer?.disconnect();
+  observer = null;
+});
+
+// 监听路由变化
+watch(
+  () => route.params.id,
+  () => fetchAlbumList(true)
+);
+
+// 切换分类
+watch(selectedCategory, () => {
+  fetchAlbumList(true);
+});
 // 播放歌曲
 const playSong = song => {
   musicStore.playSong(song);
@@ -153,15 +177,6 @@ const playAllSongs = () => {
   }
 };
 
-// 新增：切换分类
-const changeCategory = key => {
-  singerList.value = [];
-  currentPage.value = 1;
-  isEnd.value = false;
-  errorMessage.value = '';
-  fetchSingerList();
-};
-
 // 新增：跳转到专辑详情
 const goToAlbumDetail = album => {
   router.push(`/album/${album?.albumMID}?singer=${encodeURIComponent(JSON.stringify(album))}`);
@@ -176,34 +191,42 @@ const goToAlbumDetail = album => {
         v-model:value="selectedCategory"
         button-style="solid"
         class="category-nav radio-button"
-        @change="changeCategory"
       >
         <a-radio-button v-for="category in categories" :key="category.id" :value="category.id">
           {{ category.name }}
         </a-radio-button>
       </a-radio-group>
 
-      <!-- 歌手列表 -->
+      <!-- 专辑列表 -->
       <div class="singer-grid">
         <div
-          v-for="singer in singerList"
-          :key="singer.albumMID"
+          v-for="album in singerList"
+          :key="album.albumMID"
           class="singer-card"
-          @click="goToAlbumDetail(singer)"
+          @click="goToAlbumDetail(album)"
         >
           <div class="singer-avatar">
-            <img :src="singer.artwork || '@/assets/default-avatar.jpg'" :alt="singer.title" />
+            <img :src="album.artwork || defaultCover" :alt="album.title" loading="lazy" />
           </div>
-          <h3 class="singer-name">{{ singer.title }}</h3>
-        </div>
-        <div v-if="singerList.length === 0 && !isLoading.value" class="empty-tip">
-          <template v-if="errorMessage">
-            <span class="status-text">{{ t('common.loadFailed') }}</span>
-            <button class="retry-btn" @click.stop="retry">{{ t('common.retry') }}</button>
-          </template>
-          <template v-else>{{ t('common.noData') }}</template>
+          <h3 class="singer-name">{{ album.title }}</h3>
+          <p class="album-meta">
+            {{ album.artist }}<template v-if="album.publishDate"> · {{ album.publishDate }}</template>
+          </p>
         </div>
       </div>
+
+      <!-- 加载 / 失败 / 空状态 -->
+      <div v-if="errorMessage" class="list-status">
+        <span class="status-text">{{ t('common.loadFailed') }}</span>
+        <button class="retry-btn" @click.stop="retry">{{ t('common.retry') }}</button>
+      </div>
+      <div v-else-if="isLoading" class="list-status">
+        <a-spin size="small" />
+      </div>
+      <div v-else-if="!singerList.length" class="list-status">
+        <span class="status-text">{{ t('common.noData') }}</span>
+      </div>
+      <div ref="sentinel" class="sentinel"></div>
     </div>
   </div>
 </template>
@@ -579,6 +602,33 @@ const goToAlbumDetail = album => {
   padding: 32px 0;
   color: var(--theme-text-secondary, #999);
   font-size: 14px;
+}
+
+.album-meta {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--theme-text-secondary, #999);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+
+/* 加载 / 失败 / 空状态 */
+.list-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px 0;
+  color: var(--theme-text-secondary, #999);
+  font-size: 14px;
+}
+
+.sentinel {
+  width: 100%;
+  height: 1px;
 }
 
 .retry-btn {

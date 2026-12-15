@@ -3,23 +3,23 @@
     <div class="artist-detail-content main-detail-content">
       <a-spin :spinning="loading" :indicator="indicator" class="loading-spin">
         <div class="artist-info">
-          <img
-            :src="singer?.avatar || singer?.artwork || '@/assets/default-avatar.jpg'"
-            :alt="artistInfo?.name"
-            class="artist-avatar"
-          />
+          <img :src="cover" :alt="displayName" class="artist-avatar" />
           <div class="artist-details">
             <p>
-              <strong>{{ $t('artistDetail.biography') }}:</strong>
-              {{ singer?.name || singer?.title || $t('common.unknown') }}
+              <strong>{{ isAlbum ? $t('albumDetail.name') : $t('artistDetail.biography') }}:</strong>
+              {{ displayName }}
             </p>
             <p>
-              <strong>{{ $t('artistDetail.region') }}:</strong>
-              {{ singer?.area || singer?.artist || $t('common.unknown') }}
+              <strong>{{ isAlbum ? $t('albumDetail.artist') : $t('artistDetail.region') }}:</strong>
+              {{ displayArtist }}
             </p>
-            <p>
+            <p v-if="isAlbum">
+              <strong>{{ $t('albumDetail.publishDate') }}:</strong>
+              {{ albumInfo?.publishDate || $t('common.unknown') }}
+            </p>
+            <p v-else>
               <strong>{{ $t('artistDetail.genre') }}:</strong>
-              {{ singer?.name || $t('common.unknown') }}
+              {{ $t('common.unknown') }}
             </p>
           </div>
           <div class="play-active">
@@ -33,7 +33,7 @@
         </div>
         <div class="songs-list">
           <SongList
-            :listSongs="artistInfo || []"
+            :listSongs="songList || []"
             :isEnd="isEnd"
             :currentPage="currentPage"
             @pageChange="handlePageChange"
@@ -41,6 +41,10 @@
             :isShowDelete="false"
           >
           </SongList>
+          <div v-if="errorMessage" class="list-status">
+            <span class="status-text">{{ t('common.loadFailed') }}</span>
+            <button class="retry-btn" @click="reload">{{ t('common.retry') }}</button>
+          </div>
         </div>
       </a-spin>
     </div>
@@ -48,107 +52,132 @@
 </template>
 
 <script setup>
-import { ref, onMounted, watch, h } from 'vue';
+import { ref, computed, onMounted, watch, h } from 'vue';
 import { useRoute } from 'vue-router';
 import api from '../services/api';
 import SongList from '@/components/SongList.vue';
 import { useMusicStore } from '../store/music.js';
-import { PlusCircleOutlined, LoadingOutlined } from '@ant-design/icons-vue';
+import { LoadingOutlined } from '@ant-design/icons-vue';
 import { message } from 'ant-design-vue';
 import { useI18n } from 'vue-i18n';
 
-// 添加自定义加载指示器
 const indicator = h(LoadingOutlined, { style: { fontSize: '24px' }, spin: true });
 
 const musicStore = useMusicStore();
 const route = useRoute();
-const artistId = route.params.id;
 const { t } = useI18n();
-// 修复变量声明顺序并添加调试日志
-let singer = ref(null);
-const singerParam = ref('');
 
 const currentPage = ref(1);
 const isEnd = ref(false);
+const loading = ref(false);
+const errorMessage = ref('');
+const songList = ref([]);
+const albumInfo = ref(null);
+const singer = ref(null);
 
-const init = () => {
-  console.log('Initializing singer with param:', singerParam.value);
+// 路由是 /album/:id 时走专辑逻辑，/artist/:id 时走歌手逻辑
+const isAlbum = computed(() => route.name === 'AlbumDetail');
+const displayName = computed(() =>
+  isAlbum.value ? albumInfo.value?.title || singer.value?.title : singer.value?.name
+);
+const displayArtist = computed(() =>
+  isAlbum.value ? albumInfo.value?.artist || singer.value?.artist : singer.value?.area
+);
+const cover = computed(() =>
+  isAlbum.value ? albumInfo.value?.artwork || singer.value?.artwork : singer.value?.avatar
+);
+
+const parseSingerParam = () => {
   try {
-    singerParam.value = route.query.singer;
-    const decoded = decodeURIComponent(singerParam.value);
-    console.log('Decoded singer param:', decoded);
-    const parsed = JSON.parse(decoded);
-    console.log('Parsed singer object:', parsed);
-    singer.value = parsed;
-    console.log('singer.id value:', singer.value?.id);
-  } catch (e) {
-    console.error('Failed to parse singer parameter:', e);
-    singer.value = null;
+    const raw = route.query.singer;
+    if (!raw) return null;
+    return JSON.parse(decodeURIComponent(raw));
+  } catch {
+    return null;
   }
 };
 
-// 修改加载状态初始化
-const artistInfo = ref(null);
-const loading = ref(!singer);
-const error = ref(false);
-// Add pagination stat
-
-// 播放全部
 const playAllSongs = () => {
-  musicStore.playSong(artistInfo.value[0]);
-  musicStore.addSongsToPlaylist(artistInfo.value || [], 0);
+  if (!songList.value.length) return;
+  musicStore.playSong(songList.value[0]);
+  musicStore.addSongsToPlaylist(songList.value, 0);
 };
 
-// 添加到播放列表
 const addToPlaylist = item => {
   if (item) {
     musicStore.addToPlaylist(item, 0);
-    message.success(`$(item.title)添加到播放列表`);
+    message.success(`${item.title}${t('artistDetail.addSuccessSingle')}`);
   } else {
-    musicStore.addSongsToPlaylist(artistInfo.value || [], 0);
-    message.success(
-      t('artistDetail.addSuccessBulk', {
-        count: artistInfo.value.length,
-      })
-    );
+    musicStore.addSongsToPlaylist(songList.value, 0);
+    message.success(t('artistDetail.addSuccessBulk', { count: songList.value.length }));
   }
 };
 
-// Extract API call to reusable function
-const fetchArtistWorks = async () => {
-  if (singer.value?.singerMID) {
-    try {
-      loading.value = true;
-      const response = await api.getArtistWorks(singer.value, currentPage.value, 'music');
-      console.log('API Response:', response);
-      isEnd.value = response.isEnd;
-      if (currentPage.value === 1) {
-        artistInfo.value = response.data;
-      } else {
-        artistInfo.value.push(...response.data);
-      }
-    } catch (err) {
-      console.error('获取艺术家详情失败:', err);
-      error.value = true;
-    } finally {
-      loading.value = false;
+const loadAlbum = async () => {
+  loading.value = true;
+  errorMessage.value = '';
+  try {
+    const { info, songs } = await api.getAlbumDetail(route.params.id);
+    albumInfo.value = info;
+    songList.value = songs;
+    isEnd.value = true; // 旧版接口一次返回整张专辑
+  } catch (error) {
+    console.error('获取专辑详情失败:', error);
+    errorMessage.value = error?.message || 'loadFailed';
+    songList.value = [];
+  } finally {
+    loading.value = false;
+  }
+};
+
+const loadArtist = async () => {
+  if (!singer.value?.singerMID) {
+    isEnd.value = true;
+    return;
+  }
+  loading.value = true;
+  errorMessage.value = '';
+  try {
+    const response = await api.getArtistWorks(singer.value, currentPage.value, 'music');
+    isEnd.value = response.isEnd;
+    if (currentPage.value === 1) {
+      songList.value = response.data || [];
+    } else {
+      songList.value.push(...(response.data || []));
     }
+  } catch (error) {
+    console.error('获取艺术家详情失败:', error);
+    errorMessage.value = error?.message || 'loadFailed';
+  } finally {
+    loading.value = false;
   }
 };
 
-onMounted(async () => {
-  init();
-  await fetchArtistWorks();
-});
+const load = async () => {
+  singer.value = parseSingerParam();
+  currentPage.value = 1;
+  songList.value = [];
+  albumInfo.value = null;
+  isEnd.value = false;
+  if (isAlbum.value) {
+    await loadAlbum();
+  } else {
+    await loadArtist();
+  }
+};
+
+const reload = () => load();
 
 const handlePageChange = page => {
   currentPage.value = page;
-  fetchArtistWorks();
+  if (!isAlbum.value) loadArtist();
 };
+
+onMounted(load);
+watch(() => route.params.id, () => load());
 </script>
 
 <style scoped>
-/* 添加加载指示器样式 */
 .loading-spin {
   display: flex;
   justify-content: center;
@@ -165,18 +194,6 @@ const handlePageChange = page => {
   height: 100%;
 }
 
-.loading,
-.error {
-  text-align: center;
-  padding: 40px;
-  font-size: 18px;
-}
-
-.error {
-  color: var(--theme-accent-primary);
-  transition: color 0.3s;
-}
-
 .artist-info {
   display: flex;
   gap: 12px;
@@ -188,6 +205,7 @@ const handlePageChange = page => {
   height: 80px;
   border-radius: 4px;
   object-fit: cover;
+  background: #eee;
 }
 
 .artist-details {
@@ -206,24 +224,29 @@ const handlePageChange = page => {
   overflow: auto;
 }
 
-.song-item {
-  padding: 10px 0;
-  border-bottom: 1px solid var(--theme-border-primary);
-  cursor: pointer;
-  transition: border-bottom-color 0.3s;
-  transition: background-color 0.2s;
-}
-
-.song-item:hover {
-  background-color: var(--theme-bg-hover);
-}
-
-.no-songs {
-  text-align: center;
-  padding: 20px;
+.list-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 4px;
   color: var(--theme-text-tertiary);
-  transition: color 0.3s;
+  font-size: 14px;
 }
+
+.retry-btn {
+  padding: 4px 12px;
+  border: 1px solid var(--theme-border-primary);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--theme-text-secondary);
+  cursor: pointer;
+}
+
+.retry-btn:hover {
+  color: var(--theme-accent-primary);
+  border-color: var(--theme-accent-primary);
+}
+
 .mr-12 {
   margin-right: 12px;
 }

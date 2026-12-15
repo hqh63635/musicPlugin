@@ -692,13 +692,17 @@ export const getSingerList = async (params = {}) => {
         const data = await response.json();
         const payload = data?.singerList?.data;
         if (!payload) throw new Error('歌手列表接口返回结构异常');
-        const list = (payload.singerlist || []).map(item => ({
-          id: item.singerMID || item.singer_id,
-          singerMID: item.singerMID,
-          singer_id: item.singer_id,
-          name: item.singer_name,
-          avatar: (item.singer_pic || '').replace(/^http:/, 'https:'),
-        }));
+        const list = (payload.singerlist || []).map(item => {
+          // 接口返回的是 singer_mid（下划线），兼容几种写法
+          const mid = item.singer_mid || item.singerMID || item.mid || '';
+          return {
+            id: mid || item.singer_id,
+            singerMID: mid,
+            singer_id: item.singer_id,
+            name: item.singer_name,
+            avatar: (item.singer_pic || '').replace(/^http:/, 'https:'),
+          };
+        });
         if (!list.length && attempt < delays.length - 1) {
           lastError = new Error('歌手列表返回空结果，可能被限流');
           continue;
@@ -717,6 +721,142 @@ export const getSingerList = async (params = {}) => {
   });
 };
 
+/**
+ * 获取指定歌手的专辑列表
+ * @param {string} singerMid - 歌手 MID
+ * @param {Object} options - page/size
+ */
+export async function getArtistAlbums(singerMid, { page = 1, size = 12 } = {}) {
+  if (!singerMid) throw new Error('缺少歌手 singerMID');
+  const key = `album:${singerMid}:${page}:${size}`;
+  const cached = readCache(key);
+  if (cached) return cached;
+
+  return dedupe(key, async () => {
+    const response = await fetch('/musicu', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(15000),
+      body: JSON.stringify({
+        comm: { ct: 24, cv: 0 },
+        albumList: {
+          module: 'music.musichallAlbum.AlbumListServer',
+          method: 'GetAlbumList',
+          param: { singerMid, page: Number(page), size: Number(size), sort: 1 },
+        },
+      }),
+    });
+    if (!response.ok) throw new Error(`专辑列表请求失败 (${response.status})`);
+    const data = await response.json();
+    const payload = data?.albumList?.data;
+    if (!payload) throw new Error('专辑列表接口返回结构异常');
+    const list = (payload.albumList || []).map(item => ({
+      id: item.albumMid,
+      albumMID: item.albumMid,
+      title: item.albumName,
+      artist: item.singerName || '',
+      publishDate: item.publishDate || '',
+      albumType: item.albumType || '',
+      artwork: item.albumMid
+        ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${item.albumMid}.jpg`
+        : '',
+    }));
+    return writeCache(key, { list, total: payload.total || 0 });
+  });
+}
+
+/**
+ * 专辑墙：QQ 没有全站专辑分类接口（GetAlbumList 必须带 singerMid），
+ * 所以按"歌手分类 -> 该批歌手的专辑"聚合，一种分类一个列表。
+ */
+export async function getAlbumWall({ index = -100, offset = 0, batchSinger = 6, perSinger = 6 } = {}) {
+  const key = `albumwall:${index}:${offset}:${batchSinger}:${perSinger}`;
+  const cached = readCache(key);
+  if (cached) return cached;
+
+  return dedupe(key, async () => {
+    const pageNo = Math.floor(offset / 80) + 1;
+    const start = offset % 80;
+    const singerRes = await getSingerList({ index, pageNo });
+    const singers = (singerRes.list || []).slice(start, start + batchSinger);
+    if (!singers.length) {
+      return writeCache(key, { data: [], isEnd: true });
+    }
+
+    const albums = [];
+    const seen = new Set();
+    for (const singer of singers) {
+      if (!singer.singerMID) continue;
+      try {
+        const { list } = await getArtistAlbums(singer.singerMID, { page: 1, size: perSinger });
+        list.forEach(album => {
+          if (!album.albumMID || seen.has(album.albumMID)) return;
+          seen.add(album.albumMID);
+          albums.push({ ...album, artist: album.artist || singer.name });
+        });
+      } catch (error) {
+        console.warn(`获取歌手 ${singer.name} 的专辑失败:`, error?.message);
+      }
+      await sleep(150); // 逐个取，别把接口一次打满
+    }
+
+    return writeCache(key, {
+      data: albums,
+      isEnd: offset + batchSinger >= (singerRes.total || 0),
+    });
+  });
+}
+
+/**
+ * 获取专辑详情与歌曲列表
+ * 新版 musicu 的 GetAlbumSongList 已下线（500003），这里走仍可用的旧版 fcg 接口。
+ * @param {string} albumMid - 专辑 MID
+ */
+export async function getAlbumDetail(albumMid) {
+  if (!albumMid) return { info: null, songs: [] };
+  const key = `albumdetail:${albumMid}`;
+  const cached = readCache(key);
+  if (cached) return cached;
+
+  return dedupe(key, async () => {
+    const url =
+      `/api/v8/fcg-bin/fcg_v8_album_info_cp.fcg?albummid=${encodeURIComponent(albumMid)}` +
+      '&g_tk=5381&format=json&inCharset=utf8&outCharset=utf-8';
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`HTTP错误: ${response.status}`);
+    const payload = await response.json();
+    if (payload.code !== 0 || !payload.data) throw new Error('专辑数据为空');
+
+    const data = payload.data;
+    const cover = `https://y.gtimg.cn/music/photo_new/T002R300x300M000${data.mid || albumMid}.jpg`;
+    const songs = (data.list || []).map(item => ({
+      id: item.songmid,
+      songId: item.songid,
+      songmid: item.songmid,
+      title: item.songname,
+      artist: (item.singer || []).map(s => s.name).join('/'),
+      album: item.albumname,
+      duration: (item.interval || 0) * 1000,
+      artwork: cover,
+      platform: 'qq',
+    }));
+
+    return writeCache(key, {
+      info: {
+        albumMid: data.mid || albumMid,
+        title: data.name,
+        artist: data.singername,
+        publishDate: data.aDate,
+        company: data.company,
+        desc: data.desc,
+        artwork: cover,
+        total: data.total_song_num,
+      },
+      songs,
+    });
+  });
+}
+
 // 导出所有API方法
 export default {
   search,
@@ -732,5 +872,8 @@ export default {
   getQQArtistInfo,
   getSingerCategories,
   getSingerList,
+  getArtistAlbums,
+  getAlbumWall,
+  getAlbumDetail,
   getMusicSheetInfo,
 };
