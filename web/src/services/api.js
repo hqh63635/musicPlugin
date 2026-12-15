@@ -499,16 +499,27 @@ export async function getTopListDetail(topList) {
  * @returns {Promise<Object>} 艺术家作品
  */
 export async function getArtistWorks(artist, page = 1, type = 'music') {
-  try {
-    if (!artist) {
-      console.error('获取艺术家作品失败: 艺术家对象不能为空');
-      return { isEnd: true, data: [] };
-    }
-    return await plugin.getArtistWorks(artist, page, type);
-  } catch (error) {
-    console.error('获取艺术家作品失败:', error);
+  if (!artist) {
+    console.error('获取艺术家作品失败: 艺术家对象不能为空');
     return { isEnd: true, data: [] };
   }
+
+  // 插件内部直接取 data.xxx，被限流时会抛异常，这里做几次重试
+  const delays = [0, 2000, 5000];
+  let lastError = null;
+  for (let i = 0; i < delays.length; i++) {
+    if (delays[i]) await sleep(delays[i]);
+    try {
+      const result = await plugin.getArtistWorks(artist, page, type);
+      if (result && Array.isArray(result.data)) return result;
+      lastError = new Error('歌手作品返回结构异常');
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  console.error('获取艺术家作品失败:', lastError);
+  throw lastError || new Error('获取艺术家作品失败');
 }
 
 /**
