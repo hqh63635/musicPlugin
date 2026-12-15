@@ -55,7 +55,8 @@ onMounted(() => {
       albummid: '002eFUFm2XYZ7z',
     });
   } else {
-    musicStore.playSong(musicStore.currentSong);
+    // 播放条重新挂载时不要把歌从头再放一遍，续上原来的位置
+    musicStore.restorePlayback();
   }
   musicStore.setVolume(musicStore.volume);
 });
@@ -199,11 +200,8 @@ const cellClickEvent = ({ row, column }) => {
 
 <template>
   <div class="music-bar-container">
-    <!-- 音频元素 -->
-    <audio
-      ref="audioRef"
-      src="https://lv-sycdn.kuwo.cn/27602873ff00ab3b26d7bf4f2bf61417/6936f511/resource/30106/trackmedia/M800004Yi5BD3ksoAN.mp3"
-    />
+    <!-- 音频元素（地址由 store 统一下发，这里不要写死 src，否则挂载时会抢着加载无效地址并触发 error） -->
+    <audio ref="audioRef" />
 
     <!-- 当前播放歌曲信息 -->
     <div class="music-info">

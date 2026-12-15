@@ -81,7 +81,13 @@ export const useMusicStore = defineStore(
 
     // 设置音频元素
     const setAudioElement = element => {
-      audioElement.value.removeEventListener('error', handleAudioError);
+      const previous = audioElement.value;
+      if (previous && previous !== element) {
+        previous.removeEventListener('error', handleAudioError);
+        // 旧的 audio 元素已被卸载，必须显式停掉，否则可能和新元素同时出声
+        try { previous.pause(); previous.removeAttribute('src'); previous.load(); }
+        catch (error) { console.warn('释放旧音频元素失败:', error); }
+      }
       audioElement.value = element;
       element.addEventListener('error', handleAudioError);
     };
@@ -218,7 +224,7 @@ export const useMusicStore = defineStore(
     let cancelMediaAttempt;
     let attemptedSources = new Set();
 
-    const tryMediaUrl = (url, shouldPlay) => new Promise((resolve, reject) => {
+    const tryMediaUrl = (url, shouldPlay, resumeAt = 0) => new Promise((resolve, reject) => {
       const audio = audioElement.value;
       let settled = false;
       const finish = error => {
@@ -233,6 +239,14 @@ export const useMusicStore = defineStore(
       const cancel = () => finish(new DOMException('播放已取消', 'AbortError'));
       const failed = () => finish(new Error('播放地址无法加载'));
       const ready = () => {
+        // 断流重连后回到原来的位置，避免从头开始
+        if (resumeAt > 0.5 && Number.isFinite(audio.duration) && resumeAt < audio.duration - 1.5) {
+          try {
+            audio.currentTime = resumeAt;
+          } catch (error) {
+            console.warn('恢复播放位置失败:', error);
+          }
+        }
         if (!shouldPlay) return finish();
         audio.play().then(() => finish()).catch(error => {
           finish(error.name === 'NotAllowedError' ? undefined : error);
@@ -246,7 +260,7 @@ export const useMusicStore = defineStore(
       audio.load();
     });
 
-    const loadMedia = async (song, force = false, shouldPlay = true, continueFallback = false) => {
+    const loadMedia = async (song, force = false, shouldPlay = true, continueFallback = false, resumeAt = 0) => {
       const generation = ++playbackGeneration;
       cancelMediaAttempt?.();
       retryPending = true;
@@ -271,7 +285,7 @@ export const useMusicStore = defineStore(
             }
             if (!active()) return;
             if (!candidate.url || /\.(?:mgg|mgg\d*|qmc\w*|mflac\w*)(?:[?#]|$)/i.test(candidate.url)) throw new Error('未获取到可播放的音频地址');
-            await tryMediaUrl(candidate.url, shouldPlay);
+            await tryMediaUrl(candidate.url, shouldPlay, resumeAt);
             if (!active()) return;
             const cache = { url: candidate.url, urlSource: candidate.urlSource || '', urlQuality: candidate.urlQuality || '' };
             Object.assign(song, cache);
@@ -303,22 +317,62 @@ export const useMusicStore = defineStore(
       }
     };
 
+    // 播放中途断流（CDN 掉链、vkey 过期）会触发 error 事件，重连时必须回到原来的位置，
+    // 否则表现为"播到一半突然从头开始"。同时限制重试次数，避免死循环。
+    let autoRetryCount = 0;
+    let autoRetryResetTimer = null;
+
     const handleAudioError = async () => {
       if (!currentSong.value || retryPending || !audioElement.value.error) return;
+
+      const audio = audioElement.value;
+      const resumeAt = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+      const wasPlaying = !audio.paused || isPlaying.value;
+
+      if (autoRetryCount >= 3) {
+        isPlaying.value = false;
+        message.error('音频加载失败，请手动重新播放');
+        return;
+      }
+      autoRetryCount += 1;
+      clearTimeout(autoRetryResetTimer);
+      autoRetryResetTimer = setTimeout(() => { autoRetryCount = 0; }, 60000);
+
+      console.warn(`播放中断，第 ${autoRetryCount} 次自动重连，续播位置 ${resumeAt.toFixed(1)}s`);
       isPlaying.value = false;
-      await loadMedia(currentSong.value, true, true, true);
+      // continueFallback 传 false：允许重新尝试当前音源，而不是一上来就跳到下一个
+      await loadMedia(currentSong.value, true, wasPlaying, false, resumeAt);
     };
     audioElement.value.addEventListener('error', handleAudioError);
+
+    // 播放条被重新挂载（路由切换、主题/歌词抽屉切换、热更新等）时调用：
+    // 复用已缓存的播放地址并回到原来的位置，避免"播到一半突然从头开始"
+    const restorePlayback = async song => {
+      const target = song || currentSong.value;
+      if (!target) return;
+      const pos = Number.isFinite(currentTime.value) ? currentTime.value : 0;
+      const shouldPlay = isPlaying.value;
+      if (!target.url) return loadMedia(target, true, shouldPlay, true, pos);
+      try {
+        await tryMediaUrl(target.url, shouldPlay, pos);
+        if (target === currentSong.value) isPlaying.value = !audioElement.value.paused;
+      } catch (error) {
+        if (error.name === 'AbortError') return;
+        console.warn('恢复播放位置失败，重新获取地址:', error);
+        await loadMedia(target, true, shouldPlay, true, pos);
+      }
+    };
 
     const playSong = async song => {
       if (!song) return;
       ++playbackGeneration;
       cancelMediaAttempt?.();
+      // 先拦住自动重连：清空 src 期间派发的 error 不应该触发"续播上一首"
+      retryPending = true;
       audioElement.value.pause();
       audioElement.value.removeAttribute('src');
       audioElement.value.load();
       isPlaying.value = false;
-      retryPending = false;
       setLyric('');
       currentLyricIndex.value = -1;
       const cached = playlist.value.find(item => sameSong(item, song)
@@ -641,6 +695,7 @@ export const useMusicStore = defineStore(
       addToPlaylist,
       setPlaylist,
       playSong,
+      restorePlayback,
       resetSongUrl,
       togglePlay,
       previousSong,
