@@ -41,10 +41,17 @@
       <vxe-column :title="t('songList.artist')" field="artist" />
 
       <!-- 操作 -->
-      <vxe-column :title="t('songList.action')" width="115">
+      <vxe-column :title="t('songList.action')" width="150">
         <template #default="{ row, rowIndex }">
           <slot name="actions" :item="row" :index="rowIndex"></slot>
           <button class="reset-url" title="清除缓存地址，下次播放重新获取" @click.stop="resetSongUrl(row)">重置地址</button>
+
+          <DownloadOutlined
+            class="icon download"
+            :class="{ 'is-loading': isDownloading(row) }"
+            title="下载到本地"
+            @click.stop="handleDownload(row)"
+          />
 
           <PlusCircleOutlined v-if="isShowAdd" class="icon add" @click="addToPlaylist(row)" />
           <DeleteOutlined
@@ -60,9 +67,10 @@
 
 <script setup>
 import { ref, watch, onMounted, nextTick } from 'vue';
-import { PlayCircleOutlined, PlusCircleOutlined, DeleteOutlined } from '@ant-design/icons-vue';
+import { PlayCircleOutlined, PlusCircleOutlined, DeleteOutlined, DownloadOutlined } from '@ant-design/icons-vue';
 import { message } from 'ant-design-vue';
 import { useMusicStore } from '@/store/music.js';
+import { downloadSong } from '@/utils/download.js';
 import { set } from 'xe-utils';
 import { useI18n } from 'vue-i18n';
 
@@ -138,6 +146,37 @@ const resetSongUrl = async song => {
   } catch (error) {
     console.error('清除播放地址失败:', error);
     message.error('清除缓存失败，请重试');
+  }
+};
+
+// 下载单曲到本地
+const downloading = ref(new Set());
+const songKey = song => song?.id || song?.songmid || song?.title;
+const isDownloading = song => downloading.value.has(songKey(song));
+
+const handleDownload = async song => {
+  const key = songKey(song);
+  if (downloading.value.has(key)) return;
+  downloading.value.add(key);
+  const hide = message.loading(`正在下载《${song.title || '未知歌曲'}》…`, 0);
+  try {
+    const sources = [musicStore.apiSource, ...(musicStore.enabledApiSources || [])];
+    const { size } = await downloadSong(song, {
+      quality: musicStore.quality || 'standard',
+      sources,
+      onProgress: percent => {
+        if (percent > 0) hide();
+      },
+    });
+    hide();
+    message.success(`已开始保存：${song.title}（${(size / 1024 / 1024).toFixed(1)} MB）`);
+  } catch (error) {
+    hide();
+    console.error('下载失败:', error);
+    message.error(error?.message || '下载失败，请稍后重试');
+  } finally {
+    downloading.value.delete(key);
+    downloading.value = new Set(downloading.value);
   }
 };
 
@@ -333,6 +372,28 @@ const getRowClassName = ({ row }) => {
 .icon.delete:hover {
   color: var(--theme-accent-primary);
   transform: scale(1.15);
+}
+
+/* 下载按钮 */
+.icon.download:hover {
+  color: var(--theme-accent-primary);
+  transform: scale(1.15);
+}
+
+.icon.download.is-loading {
+  color: var(--theme-accent-primary);
+  animation: download-blink 1s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes download-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
 }
 
 /* 加载更多按钮 */

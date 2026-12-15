@@ -5,6 +5,43 @@ import svgLoader from 'vite-svg-loader';
 
 export default defineConfig({
   plugins: [vue(), svgLoader(), {
+    name: 'dl-proxy',
+    configureServer(server) {
+      // 与 nginx 的 /dl-proxy 行为保持一致：目标地址放在 X-Target 头里
+      server.middlewares.use('/dl-proxy', async (req, res) => {
+        const target = req.headers['x-target'];
+        if (!target || !/^https?:\/\//i.test(String(target))) {
+          res.statusCode = 400;
+          res.end('Missing X-Target');
+          return;
+        }
+        try {
+          const upstream = await fetch(target, {
+            headers: { 'User-Agent': 'Mozilla/5.0', Referer: '' },
+            signal: AbortSignal.timeout(180000),
+          });
+          if (!upstream.ok || !upstream.body) {
+            res.statusCode = upstream.status || 502;
+            res.end('Upstream error');
+            return;
+          }
+          res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/octet-stream');
+          const length = upstream.headers.get('content-length');
+          if (length) res.setHeader('Content-Length', length);
+          const reader = upstream.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            res.write(Buffer.from(value));
+          }
+          res.end();
+        } catch {
+          res.statusCode = 502;
+          res.end('Proxy failed');
+        }
+      });
+    },
+  }, {
     name: 'changqing-resolve',
     configureServer(server) {
       server.middlewares.use('/changqing-resolve', async (req, res) => {
