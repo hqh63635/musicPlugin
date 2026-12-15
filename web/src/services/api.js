@@ -3,23 +3,25 @@
 import plugin from '../utils/plugin-wrapper.js';
 import changqing from './changqing.js';
 import cihedai from './cihedai.js';
+import zq from './zq.js';
 import { getAllSheets, sameSong, updateSongUrl } from '../composables/useMusicSheetsDB.js';
 
-export async function getMediaSource(song, quality = 'standard', apiSource = 'plugin', force = false) {
-  const matches = item => item?.url && item.urlSource === apiSource && item.urlQuality === quality;
+export async function getMediaSource(song, quality = 'standard', apiSource = 'plugin', force = false, persist = true, cacheOnly = false) {
+  const matches = item => item?.url;
   if (!force) {
     if (matches(song)) return { url: song.url };
     try {
       const sheets = await getAllSheets();
       const cached = sheets.flatMap(sheet => sheet.musicList || []).find(item => sameSong(item, song) && matches(item));
       if (cached) {
-        Object.assign(song, { url: cached.url, urlSource: apiSource, urlQuality: quality });
+        Object.assign(song, { url: cached.url, urlSource: cached.urlSource, urlQuality: cached.urlQuality });
         return { url: cached.url };
       }
     } catch (error) { console.warn('读取播放缓存失败:', error); }
   }
+  if (cacheOnly) return null;
   const result = await requestMediaSource(song, quality, apiSource);
-  if (result?.url && /^https?:\/\//.test(result.url)) {
+  if (persist && result?.url && /^https?:\/\//.test(result.url)) {
     const cache = { url: result.url, urlSource: apiSource, urlQuality: quality };
     Object.assign(song, cache);
     try { await updateSongUrl(song, cache); }
@@ -103,6 +105,7 @@ async function requestMediaSource(song, quality = 'standard', apiSource = 'plugi
       return changqing.getMediaSource(normalizedSong, normalizedQuality);
     }
     if (apiSource === 'cihedai') return cihedai.getMediaSource(normalizedSong, normalizedQuality);
+    if (apiSource === 'zq') return zq.getMediaSource(normalizedSong, normalizedQuality);
 
     if (apiSource === 'luoxue') {
       try {

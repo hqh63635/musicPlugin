@@ -42,7 +42,19 @@ export const useMusicStore = defineStore(
     const currentLyricIndex = ref(-1);
     // API源设置
     const apiSource = ref('changqing');
-    const supportedApiSources = new Set(['changqing', 'cihedai']);
+    const supportedApiSources = new Set(['changqing', 'cihedai', 'zq']);
+    const apiSourceOptions = [
+      { value: 'changqing', label: '长青' },
+      { value: 'cihedai', label: 'cihedai' },
+      { value: 'zq', label: 'ZQ QQ' },
+    ];
+    const enabledApiSources = ref([...supportedApiSources]);
+    const availableApiSources = computed(() => apiSourceOptions.filter(source => enabledApiSources.value.includes(source.value)));
+    const setEnabledApiSources = sources => {
+      const valid = apiSourceOptions.map(source => source.value).filter(source => Array.isArray(sources) && sources.includes(source));
+      enabledApiSources.value = valid.length ? valid : ['changqing'];
+      if (!enabledApiSources.value.includes(apiSource.value)) apiSource.value = enabledApiSources.value[0];
+    };
     if (!supportedApiSources.has(apiSource.value)) {
       apiSource.value = 'changqing';
     }
@@ -69,7 +81,9 @@ export const useMusicStore = defineStore(
 
     // 设置音频元素
     const setAudioElement = element => {
+      audioElement.value.removeEventListener('error', handleAudioError);
       audioElement.value = element;
+      element.addEventListener('error', handleAudioError);
     };
 
     // 设置音量
@@ -159,7 +173,6 @@ export const useMusicStore = defineStore(
     };
 
     let playbackGeneration = 0;
-    let retryUsed = false;
     let retryPending = false;
 
     const clearSongUrl = async song => {
@@ -177,81 +190,139 @@ export const useMusicStore = defineStore(
     };
 
     const resetSongUrl = async song => {
+      if (!song) return;
       if (currentSong.value && sameSong(currentSong.value, song)) {
         ++playbackGeneration;
+        cancelMediaAttempt?.();
+        retryPending = false;
         audioElement.value.pause();
         audioElement.value.removeAttribute('src');
         audioElement.value.load();
         isPlaying.value = false;
       }
-      await clearSongUrl(song);
-    };
-
-    const loadMedia = async (song, force = false) => {
-      const generation = ++playbackGeneration;
-      const result = await api.getMediaSource(song, quality.value, apiSource.value, force);
-      if (generation !== playbackGeneration || currentSong.value !== song) return;
-      if (!result?.url) throw new Error('未获取到播放地址');
-      if (/\.(?:mgg|mgg\d*|qmc\w*|mflac\w*)(?:[?#]|$)/i.test(result.url)) {
-        await clearSongUrl(song);
-        message.error('音源返回加密音频，已清除地址，请切换音源或音质');
-        throw new Error('音源返回加密音频，已清除地址，请切换音源或音质');
-      }
-      for (const item of playlist.value) {
-        if (sameSong(item, song)) {
-          Object.assign(item, {
-            url: song.url,
-            urlSource: song.urlSource,
-            urlQuality: song.urlQuality,
-          });
-        }
-      }
-      audioElement.value.src = result.url;
-      audioElement.value.load();
-      try {
-        await audioElement.value.play();
-        if (generation === playbackGeneration) isPlaying.value = true;
-      } catch (error) {
-        if (error.name !== 'AbortError' && error.name !== 'NotAllowedError') {
-          if (generation === playbackGeneration) await clearSongUrl(song);
-          throw error;
-        }
-      }
-    };
-
-    audioElement.value.addEventListener('error', async () => {
-      if (!currentSong.value || retryPending) return;
-      isPlaying.value = false;
-      if (retryUsed) {
-        await clearSongUrl(currentSong.value);
-        message.error('音源无法播放，请切换音源或音质');
-        return;
-      }
-      retryUsed = true;
-      retryPending = true;
       const generation = playbackGeneration;
-      const song = currentSong.value;
       try {
         await clearSongUrl(song);
-        if (generation === playbackGeneration) await loadMedia(song, true);
+      } catch (error) {
+        console.warn('清除播放缓存失败:', error);
       }
-      catch (error) { console.error('重新获取音源失败:', error); }
-      finally { if (playbackGeneration === generation + 1) retryPending = false; }
+      // 清除缓存期间若用户切歌，不抢占新的播放任务。
+      if (generation !== playbackGeneration) return;
+      if (currentSong.value && sameSong(currentSong.value, song)) {
+        await loadMedia(currentSong.value, true);
+      } else {
+        await playSong(song);
+      }
+    };
+
+    let cancelMediaAttempt;
+    let attemptedSources = new Set();
+
+    const tryMediaUrl = (url, shouldPlay) => new Promise((resolve, reject) => {
+      const audio = audioElement.value;
+      let settled = false;
+      const finish = error => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        audio.removeEventListener('canplay', ready);
+        audio.removeEventListener('error', failed);
+        if (cancelMediaAttempt === cancel) cancelMediaAttempt = undefined;
+        error ? reject(error) : resolve();
+      };
+      const cancel = () => finish(new DOMException('播放已取消', 'AbortError'));
+      const failed = () => finish(new Error('播放地址无法加载'));
+      const ready = () => {
+        if (!shouldPlay) return finish();
+        audio.play().then(() => finish()).catch(error => {
+          finish(error.name === 'NotAllowedError' ? undefined : error);
+        });
+      };
+      const timer = setTimeout(() => finish(new Error('播放地址加载超时')), 20000);
+      cancelMediaAttempt = cancel;
+      audio.addEventListener('canplay', ready, { once: true });
+      audio.addEventListener('error', failed, { once: true });
+      audio.src = url;
+      audio.load();
     });
+
+    const loadMedia = async (song, force = false, shouldPlay = true, continueFallback = false) => {
+      const generation = ++playbackGeneration;
+      cancelMediaAttempt?.();
+      retryPending = true;
+      if (!continueFallback) attemptedSources = new Set();
+      const requestedQuality = quality.value;
+      const sources = [...new Set([apiSource.value, ...enabledApiSources.value])];
+      const active = () => generation === playbackGeneration && currentSong.value === song;
+      try {
+        const cachedSong = { ...song };
+        const cached = force ? null : await api.getMediaSource(cachedSong, requestedQuality, apiSource.value, false, false, true);
+        for (const source of [null, ...sources]) {
+          if (!active()) return;
+          if (source === null && !cached) continue;
+          if (source !== null && !enabledApiSources.value.includes(source)) continue;
+          if (source !== null && attemptedSources.has(source)) continue;
+          try {
+            let candidate = { ...cachedSong, url: cached?.url };
+            if (source !== null) {
+              attemptedSources.add(source);
+              const result = await api.getMediaSource({ ...song, url: '' }, requestedQuality, source, true, false);
+              candidate = { url: result?.url, urlSource: source, urlQuality: requestedQuality };
+            }
+            if (!active()) return;
+            if (!candidate.url || /\.(?:mgg|mgg\d*|qmc\w*|mflac\w*)(?:[?#]|$)/i.test(candidate.url)) throw new Error('未获取到可播放的音频地址');
+            await tryMediaUrl(candidate.url, shouldPlay);
+            if (!active()) return;
+            const cache = { url: candidate.url, urlSource: candidate.urlSource || '', urlQuality: candidate.urlQuality || '' };
+            Object.assign(song, cache);
+            for (const item of playlist.value) if (sameSong(item, song)) Object.assign(item, cache);
+            for (const sheet of [...musicSheets.value, currentSheet.value].filter(Boolean)) {
+              for (const item of sheet.musicList || []) if (sameSong(item, song)) Object.assign(item, cache);
+            }
+            isPlaying.value = !audioElement.value.paused;
+            try { await updateSongUrl(song, cache); }
+            catch (error) { console.warn('保存播放缓存失败:', error); }
+            return;
+          } catch (error) {
+            if (!active() || error.name === 'AbortError') return;
+            console.warn('播放地址失效，尝试下一个音源:', source || '缓存', error);
+            if (source === null) {
+              try { await clearSongUrl(song); }
+              catch (error) { console.warn('清除播放缓存失败:', error); }
+            }
+          }
+        }
+        if (active()) {
+          isPlaying.value = false;
+          try { await clearSongUrl(song); }
+          catch (error) { console.warn('清除播放缓存失败:', error); }
+          message.error('所有音源均无法播放，请稍后重试');
+        }
+      } finally {
+        if (active()) retryPending = false;
+      }
+    };
+
+    const handleAudioError = async () => {
+      if (!currentSong.value || retryPending || !audioElement.value.error) return;
+      isPlaying.value = false;
+      await loadMedia(currentSong.value, true, true, true);
+    };
+    audioElement.value.addEventListener('error', handleAudioError);
 
     const playSong = async song => {
       if (!song) return;
       ++playbackGeneration;
+      cancelMediaAttempt?.();
       audioElement.value.pause();
       audioElement.value.removeAttribute('src');
       audioElement.value.load();
       isPlaying.value = false;
-      retryUsed = false;
       retryPending = false;
       setLyric('');
       currentLyricIndex.value = -1;
       const cached = playlist.value.find(item => sameSong(item, song)
-        && item.url && item.urlSource === apiSource.value && item.urlQuality === quality.value);
+        && item.url);
       if (cached) Object.assign(song, {
         url: cached.url, urlSource: cached.urlSource, urlQuality: cached.urlQuality,
       });
@@ -332,15 +403,16 @@ export const useMusicStore = defineStore(
     );
 
     watch([quality, apiSource], async ([newQuality, newSource], [oldQuality, oldSource]) => {
-      if (!supportedApiSources.has(newSource)) { apiSource.value = 'plugin'; return; }
+      if (!enabledApiSources.value.includes(newSource)) { apiSource.value = enabledApiSources.value[0]; return; }
       if (!currentSong.value || (newQuality === oldQuality && newSource === oldSource)) return;
+      // 切换源只改变失效时的首选源，保留当前可用地址。
+      if (newQuality === oldQuality) return;
       const song = currentSong.value;
       const position = audioElement.value.currentTime;
       const wasPlaying = isPlaying.value;
-      retryUsed = false;
       retryPending = false;
       try {
-        await loadMedia(song);
+        await loadMedia(song, true, wasPlaying);
         if (currentSong.value === song) {
           audioElement.value.currentTime = position;
           if (!wasPlaying) { audioElement.value.pause(); isPlaying.value = false; }
@@ -553,6 +625,10 @@ export const useMusicStore = defineStore(
       currentSheet,
       quality,
       apiSource,
+      apiSourceOptions,
+      enabledApiSources,
+      availableApiSources,
+      setEnabledApiSources,
       addSongsToPlaylist,
       // 计算属性
       formatTime,
@@ -594,6 +670,7 @@ export const useMusicStore = defineStore(
   {
     persist: {
       storage: localStorage,
+      afterHydrate: ({ store }) => store.setEnabledApiSources(store.enabledApiSources),
       pick: [
         'currentSong',
         'isPlaying',
@@ -612,6 +689,7 @@ export const useMusicStore = defineStore(
         'currentSheet',
         'quality',
         'apiSource',
+        'enabledApiSources',
       ],
     },
   }

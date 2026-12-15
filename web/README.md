@@ -58,6 +58,13 @@
 
 ### 使用说明
 
+音源选择中新增 **ZQ QQ**（来自 `zq_tx_v3-fix1.js` 的播放接口）。
+低音质对应 128k，标准/高音质对应 320k，极高音质对应 FLAC，超高音质对应 Hi-Res。
+开发环境已配置 `/zq-api` 代理。部署时除更新 `dist`，还需将 `zq.nginx.conf`
+放入实际站点的 Nginx `server {}` 块，检查配置后重载；项目 `nginx.conf` 也包含此路由。
+验证地址：`/zq-api?source=tx&songId=0039MnYb0qxYhV&quality=320k&key=testkey`。
+搜索和歌单继续使用现有 QQ 插件，播放地址按所选音源和音质分别缓存。
+
 长青缓存功能部署时，除了更新 `dist`，还需把 `changqing.nginx.conf` 的内容放入
 实际服务网站的 Nginx `server {}` 内（或在该块中 include 此文件），执行
 `nginx -t` 检查通过后 `nginx -s reload`。Vite 开发代理不会包含在构建产物中。

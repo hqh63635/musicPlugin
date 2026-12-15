@@ -141,8 +141,7 @@ const handleLanguageChange = e => {
       <div class="header-api-source" title="切换播放音源">
         <span class="header-api-label">音源</span>
         <a-radio-group v-model:value="musicStore.apiSource" size="small" button-style="solid">
-          <a-radio-button value="changqing">长青</a-radio-button>
-          <a-radio-button value="cihedai">cihedai</a-radio-button>
+          <a-radio-button v-for="source in musicStore.availableApiSources" :key="source.value" :value="source.value">{{ source.label }}</a-radio-button>
         </a-radio-group>
       </div>
       <!-- 功能按钮 -->
@@ -215,16 +214,20 @@ const handleLanguageChange = e => {
           </div>
         </div>
         <div class="setting-item">
-          <div class="setting-label">API源</div>
+          <div class="setting-label">启用音源</div>
           <div class="setting-value">
-            <a-radio-group
-              v-model:value="musicStore.apiSource"
-              button-style="solid"
-              class="radio-button"
+            <a-checkbox-group
+              :value="musicStore.enabledApiSources"
+              @change="musicStore.setEnabledApiSources"
             >
-              <a-radio-button value="changqing">长青（旧接口）</a-radio-button>
-              <a-radio-button value="cihedai">cihedai QQ</a-radio-button>
-            </a-radio-group>
+              <a-checkbox
+                v-for="source in musicStore.apiSourceOptions"
+                :key="source.value"
+                :value="source.value"
+                :disabled="musicStore.enabledApiSources.length === 1 && musicStore.enabledApiSources.includes(source.value)"
+              >{{ source.label }}</a-checkbox>
+            </a-checkbox-group>
+            <div>至少启用一个音源，选择后自动保存到本地。</div>
           </div>
         </div>
       </a-tab-pane>

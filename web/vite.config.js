@@ -38,6 +38,13 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 5173,
     proxy: {
+      '/zq-api': {
+        target: 'https://api.qz.shiqianjiang.cn',
+        changeOrigin: true,
+        rewrite: path => path.replace(/^\/zq-api/, '/music/url'),
+        timeout: 20000,
+        proxyTimeout: 20000,
+      },
       '/cihedai-api': {
         target: 'https://tang.api.s01s.cn',
         changeOrigin: true,
