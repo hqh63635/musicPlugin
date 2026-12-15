@@ -522,16 +522,18 @@ const goToAlbumDetail = album => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 16px;
-  background-color: var(--theme-bg-transparency);
+  padding: 12px 16px;
+  background-color: var(--theme-bg-primary, #fff);
   border-radius: 8px;
-  margin-bottom: 24px;
+  margin-bottom: 16px;
   transition: background-color 0.3s;
-  /* 覆盖全局 .category-nav 的 position:absolute，否则分类栏会压住列表 */
-  position: static;
-  top: auto;
+  /* 覆盖全局 .category-nav 的 position:absolute，改为在滚动容器内吸顶 */
+  position: sticky;
+  top: 0;
   right: auto;
   left: auto;
+  z-index: 20;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
 }
 
 .category-nav > div {
@@ -590,7 +592,7 @@ const goToAlbumDetail = album => {
 }
 .artist-page-container {
   height: 100%;
-  padding-top: 118px;
+  padding: 0 12px 12px;
   overflow: auto;
 }
 
