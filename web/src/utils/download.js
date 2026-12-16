@@ -88,7 +88,7 @@ const downloadBlob = async (url, onProgress) => {
  * 下载单曲到本地
  * @param {Object} song 歌曲对象
  * @param {Object} options { quality, sources, onProgress }
- *   sources：按顺序尝试的音源（'zq' | 'changqing' | 'cihedai' | 'hyw' 等），空字符串表示插件默认音源
+ *   sources：按顺序尝试的音源（'zq' | 'changqing' 等），空字符串表示插件默认音源
  */
 export async function downloadSong(song, { quality = 'standard', sources = [], onProgress } = {}) {
   if (!song) throw new Error('歌曲信息为空');
@@ -106,7 +106,7 @@ export async function downloadSong(song, { quality = 'standard', sources = [], o
   }
 
   // QQ 原生直链最容易通过跨域校验，优先尝试
-  const tryList = [...new Set(['zq', ...sources.filter(Boolean), 'changqing', 'cihedai'])];
+  const tryList = [...new Set(['zq', ...sources.filter(Boolean), 'changqing'])];
   let lastError = null;
   for (const source of tryList) {
     try {

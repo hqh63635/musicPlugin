@@ -42,10 +42,9 @@ export const useMusicStore = defineStore(
     const currentLyricIndex = ref(-1);
     // API源设置
     const apiSource = ref('changqing');
-    const supportedApiSources = new Set(['changqing', 'cihedai', 'zq']);
+    const supportedApiSources = new Set(['changqing', 'zq']);
     const apiSourceOptions = [
       { value: 'changqing', label: '长青' },
-      { value: 'cihedai', label: 'cihedai' },
       { value: 'zq', label: 'ZQ QQ' },
     ];
     const enabledApiSources = ref([...supportedApiSources]);

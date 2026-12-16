@@ -82,30 +82,10 @@ export default defineConfig({
         timeout: 20000,
         proxyTimeout: 20000,
       },
-      '/cihedai-api': {
-        target: 'https://tang.api.s01s.cn',
-        changeOrigin: true,
-        rewrite: path => path.replace(/^\/cihedai-api/, '/music_open_api.php'),
-        timeout: 30000,
-        proxyTimeout: 30000,
-      },
       '/changqing': {
         target: 'http://175.27.166.236',
         changeOrigin: true,
         rewrite: path => path.replace(/^\/changqing/, ''),
-        timeout: 60000,
-        proxyTimeout: 60000,
-      },
-      '/api/music': {
-        target: 'http://103.79.184.97',
-        changeOrigin: true,
-        timeout: 60000,
-        proxyTimeout: 60000,
-      },
-      '/zddyr': {
-        target: 'https://yy.zddyr.top',
-        changeOrigin: true,
-        rewrite: path => path.replace(/^\/zddyr/, ''),
         timeout: 60000,
         proxyTimeout: 60000,
       },
@@ -149,15 +129,6 @@ export default defineConfig({
         headers: {
           Referer: 'http://i.y.qq.com/',
           Host: 'i.y.qq.com',
-        },
-      },
-      '/luoxue': {
-        target: 'https://lxmusicapi.onrender.com',
-        changeOrigin: true,
-        rewrite: path => path.replace(/^\/luoxue/, ''),
-        headers: {
-          Referer: 'https://lxmusicapi.onrender.com',
-          Host: 'lxmusicapi.onrender.com',
         },
       },
     },

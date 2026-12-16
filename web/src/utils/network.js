@@ -56,12 +56,22 @@ const requestRules = [
       Referer: 'https://musicapi.haitangw.net/',
     },
   },
+  // Meting 公共实例（主）：大陆 deno 部署，http 会 301，upstream 必须写 https
   {
-    proxyPrefix: '/luoxue',
-    upstreamOrigins: ['https://lxmusicapi.onrender.com'],
-    nativeTarget: 'https://lxmusicapi.onrender.com',
+    proxyPrefix: '/meting',
+    upstreamOrigins: ['https://meting.noome.cn'],
+    nativeTarget: 'https://meting.noome.cn',
     headers: {
-      Referer: 'https://lxmusicapi.onrender.com/',
+      Referer: 'https://meting.noome.cn/',
+    },
+  },
+  // Meting 公共实例（备）：大陆 node 部署，支持 netease/tencent 的 search、lrc、pic
+  {
+    proxyPrefix: '/meting2',
+    upstreamOrigins: ['https://meting.api.redcha.cn'],
+    nativeTarget: 'https://meting.api.redcha.cn',
+    headers: {
+      Referer: 'https://meting.api.redcha.cn/',
     },
   },
 ];

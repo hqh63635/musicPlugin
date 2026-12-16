@@ -2,7 +2,6 @@
 // 导入插件包装器
 import plugin from '../utils/plugin-wrapper.js';
 import changqing from './changqing.js';
-import cihedai from './cihedai.js';
 import zq from './zq.js';
 import { getAllSheets, sameSong, updateSongUrl } from '../composables/useMusicSheetsDB.js';
 
@@ -177,62 +176,7 @@ async function requestMediaSource(song, quality = 'standard', apiSource = 'plugi
     if (apiSource === 'changqing') {
       return changqing.getMediaSource(normalizedSong, normalizedQuality);
     }
-    if (apiSource === 'cihedai') return cihedai.getMediaSource(normalizedSong, normalizedQuality);
     if (apiSource === 'zq') return zq.getMediaSource(normalizedSong, normalizedQuality);
-
-    if (apiSource === 'luoxue') {
-      try {
-        console.log('使用luoxue API获取媒体源');
-        const result = await luoxue.getMediaSource(normalizedSong, normalizedQuality);
-        console.log('luoxue.getMediaSource返回结果:', result);
-
-        if (!result || !result.url) {
-          throw new Error('NOT RETRY');
-        }
-
-        return {
-          url: result.url,
-          headers: result.headers || {},
-          userAgent: result.headers?.['user-agent'] || '',
-        };
-      } catch (luoxueError) {
-        console.error('调用luoxue.getMediaSource时发生错误:', luoxueError);
-        console.log('luoxue API失败，尝试回退到plugin API');
-        // 回退到plugin API
-      }
-    }
-
-    if (apiSource === 'hyw') {
-      try {
-        console.log('使用 HYWmusic API 获取媒体源');
-        const result = await hyw.getMediaSource(normalizedSong, normalizedQuality);
-        if (!result?.url) throw new Error('NOT RETRY');
-        return {
-          url: result.url,
-          headers: result.headers || {},
-          userAgent: result.headers?.['user-agent'] || '',
-        };
-      } catch (hywError) {
-        console.error('调用 HYWmusic API 时发生错误:', hywError);
-        console.log('HYWmusic API 失败，尝试回退到 plugin API');
-      }
-    }
-
-    if (apiSource === 'zddyr') {
-      try {
-        console.log('使用 ZDDYR API 获取媒体源');
-        const result = await zddyr.getMediaSource(normalizedSong, normalizedQuality);
-        if (!result || !result.url) throw new Error('NOT RETRY');
-        return {
-          url: result.url,
-          headers: result.headers || {},
-          userAgent: result.headers?.['user-agent'] || '',
-        };
-      } catch (zddyrError) {
-        console.error('调用 ZDDYR API 时发生错误:', zddyrError);
-        console.log('ZDDYR API 失败，尝试回退到 plugin API');
-      }
-    }
 
     // 使用plugin API（默认或回退方案）
     console.log('使用plugin API获取媒体源');
