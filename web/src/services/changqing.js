@@ -14,7 +14,8 @@ export async function getMediaSource(musicItem, quality = 'standard') {
     level: qualityLevels[quality] || qualityLevels.standard,
   });
   const response = await fetch(`/changqing-resolve?${params}`, {
-    signal: AbortSignal.timeout(20000),
+    // 上游 2026-12 起长期无响应，超时压短，让它快点让位给兜底源
+    signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) throw new Error('长青音源获取失败');
   if (!(response.headers.get('content-type') || '').includes('application/json')) {

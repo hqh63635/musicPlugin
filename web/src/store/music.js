@@ -41,21 +41,26 @@ export const useMusicStore = defineStore(
     // 当前歌词行索引
     const currentLyricIndex = ref(-1);
     // API源设置
-    const apiSource = ref('changqing');
-    const supportedApiSources = new Set(['changqing', 'zq']);
+    // QQ 系两条链路（长青 / ZQ）在 2026-12 均已上游失效，默认落到网易云兜底源上，
+    // 长青与 ZQ 保留在列表里供手动切换。
+    const DEFAULT_API_SOURCE = 'meting';
+    const apiSource = ref(DEFAULT_API_SOURCE);
+    const supportedApiSources = new Set(['meting', 'changqing', 'zq']);
     const apiSourceOptions = [
+      { value: 'meting', label: '网易云' },
       { value: 'changqing', label: '长青' },
       { value: 'zq', label: 'ZQ QQ' },
     ];
-    const enabledApiSources = ref([...supportedApiSources]);
+    // 默认只启用确定可用的那条，避免每次播放都先去等一遍死掉的上游
+    const enabledApiSources = ref([DEFAULT_API_SOURCE]);
     const availableApiSources = computed(() => apiSourceOptions.filter(source => enabledApiSources.value.includes(source.value)));
     const setEnabledApiSources = sources => {
       const valid = apiSourceOptions.map(source => source.value).filter(source => Array.isArray(sources) && sources.includes(source));
-      enabledApiSources.value = valid.length ? valid : ['changqing'];
+      enabledApiSources.value = valid.length ? valid : [DEFAULT_API_SOURCE];
       if (!enabledApiSources.value.includes(apiSource.value)) apiSource.value = enabledApiSources.value[0];
     };
     if (!supportedApiSources.has(apiSource.value)) {
-      apiSource.value = 'changqing';
+      apiSource.value = DEFAULT_API_SOURCE;
     }
 
     // 歌词抽屉状态
@@ -724,7 +729,14 @@ export const useMusicStore = defineStore(
   {
     persist: {
       storage: localStorage,
-      afterHydrate: ({ store }) => store.setEnabledApiSources(store.enabledApiSources),
+      // 老版本只把 QQ 系音源写进了本地存储，而这两条上游已经失效，
+    // 恢复时若发现选中的是死源，直接迁回默认源，免得用户每次播放都先等超时。
+    afterHydrate: ({ store }) => {
+      const deadSources = ['changqing', 'zq'];
+      const alive = (store.enabledApiSources || []).filter(source => !deadSources.includes(source));
+      store.setEnabledApiSources(alive.length ? alive : [DEFAULT_API_SOURCE]);
+      if (deadSources.includes(store.apiSource)) store.setApiSource(DEFAULT_API_SOURCE);
+    },
       pick: [
         'currentSong',
         'isPlaying',

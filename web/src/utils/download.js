@@ -105,8 +105,8 @@ export async function downloadSong(song, { quality = 'standard', sources = [], o
     }
   }
 
-  // QQ 原生直链最容易通过跨域校验，优先尝试
-  const tryList = [...new Set(['zq', ...sources.filter(Boolean), 'changqing'])];
+  // 网易云兜底源拿到的地址可直接下载，优先尝试
+  const tryList = [...new Set(['meting', ...sources.filter(Boolean), 'zq', 'changqing'])];
   let lastError = null;
   for (const source of tryList) {
     try {

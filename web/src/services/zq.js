@@ -16,7 +16,8 @@ export async function getMediaSource(song, quality = 'standard') {
     key: 'testkey',
   });
   const response = await fetch(`/zq-api?${params}`, {
-    signal: AbortSignal.timeout(20000),
+    // 上游 2026-12 起持续 500，超时压短，让它快点让位给兜底源
+    signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) throw new Error(`ZQ QQ 请求失败 (${response.status})`);
   if (!(response.headers.get('content-type') || '').includes('application/json')) {

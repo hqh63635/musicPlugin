@@ -3,6 +3,7 @@
 import plugin from '../utils/plugin-wrapper.js';
 import changqing from './changqing.js';
 import zq from './zq.js';
+import meting from './meting.js';
 import { getAllSheets, sameSong, updateSongUrl } from '../composables/useMusicSheetsDB.js';
 
 export async function getMediaSource(song, quality = 'standard', apiSource = 'plugin', force = false, persist = true, cacheOnly = false) {
@@ -173,6 +174,7 @@ async function requestMediaSource(song, quality = 'standard', apiSource = 'plugi
     console.log('获取媒体源参数:', { song: normalizedSong, quality: normalizedQuality, apiSource });
 
     // 根据API源选择调用方式
+    if (apiSource === 'meting') return meting.getMediaSource(normalizedSong, normalizedQuality);
     if (apiSource === 'changqing') {
       return changqing.getMediaSource(normalizedSong, normalizedQuality);
     }
