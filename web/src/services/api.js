@@ -1,6 +1,7 @@
 // 音乐API服务
 // 导入插件包装器
 import plugin from '../utils/plugin-wrapper.js';
+import anney from './anney.js';
 import changqing from './changqing.js';
 import zq from './zq.js';
 import meting from './meting.js';
@@ -174,6 +175,7 @@ async function requestMediaSource(song, quality = 'standard', apiSource = 'plugi
     console.log('获取媒体源参数:', { song: normalizedSong, quality: normalizedQuality, apiSource });
 
     // 根据API源选择调用方式
+    if (apiSource === 'anney') return anney.getMediaSource(normalizedSong, normalizedQuality);
     if (apiSource === 'meting') return meting.getMediaSource(normalizedSong, normalizedQuality);
     if (apiSource === 'changqing') {
       return changqing.getMediaSource(normalizedSong, normalizedQuality);

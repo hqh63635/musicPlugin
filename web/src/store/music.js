@@ -41,18 +41,19 @@ export const useMusicStore = defineStore(
     // 当前歌词行索引
     const currentLyricIndex = ref(-1);
     // API源设置
-    // QQ 系两条链路（长青 / ZQ）在 2026-12 均已上游失效，默认落到网易云兜底源上，
-    // 长青与 ZQ 保留在列表里供手动切换。
-    const DEFAULT_API_SOURCE = 'meting';
+    // 安妮 QQ 能直接拿到 320k/无损真地址，作为主力；
+    // 网易云（Meting）按「歌名 + 歌手」找同款兜底；长青与 ZQ 上游已失效，保留供手动排查。
+    const DEFAULT_API_SOURCE = 'anney';
     const apiSource = ref(DEFAULT_API_SOURCE);
-    const supportedApiSources = new Set(['meting', 'changqing', 'zq']);
+    const supportedApiSources = new Set(['anney', 'meting', 'changqing', 'zq']);
     const apiSourceOptions = [
+      { value: 'anney', label: '安妮 QQ' },
       { value: 'meting', label: '网易云' },
       { value: 'changqing', label: '长青' },
       { value: 'zq', label: 'ZQ QQ' },
     ];
-    // 默认只启用确定可用的那条，避免每次播放都先去等一遍死掉的上游
-    const enabledApiSources = ref([DEFAULT_API_SOURCE]);
+    // 默认启用主力 + 兜底两条，避免每次播放都先去等一遍死掉的上游
+    const enabledApiSources = ref(['anney', 'meting']);
     const availableApiSources = computed(() => apiSourceOptions.filter(source => enabledApiSources.value.includes(source.value)));
     const setEnabledApiSources = sources => {
       const valid = apiSourceOptions.map(source => source.value).filter(source => Array.isArray(sources) && sources.includes(source));
@@ -729,13 +730,18 @@ export const useMusicStore = defineStore(
   {
     persist: {
       storage: localStorage,
-      // 老版本只把 QQ 系音源写进了本地存储，而这两条上游已经失效，
-    // 恢复时若发现选中的是死源，直接迁回默认源，免得用户每次播放都先等超时。
+      // 老版本的本地存储里只有 QQ 的死源或只开过网易云兜底。
+    // 恢复时补上安妮 QQ 并切过去，免得用户每次播放都先等一遍超时、或一直停在 128k 兜底上。
     afterHydrate: ({ store }) => {
       const deadSources = ['changqing', 'zq'];
-      const alive = (store.enabledApiSources || []).filter(source => !deadSources.includes(source));
-      store.setEnabledApiSources(alive.length ? alive : [DEFAULT_API_SOURCE]);
-      if (deadSources.includes(store.apiSource)) store.setApiSource(DEFAULT_API_SOURCE);
+      const stored = Array.isArray(store.enabledApiSources) ? store.enabledApiSources : [];
+      const hadAnney = stored.includes('anney');
+      const alive = stored.filter(source => !deadSources.includes(source));
+      if (!alive.includes('anney')) alive.unshift('anney');
+      store.setEnabledApiSources(alive);
+      if (!hadAnney && (deadSources.includes(store.apiSource) || store.apiSource === 'meting')) {
+        store.setApiSource('anney');
+      }
     },
       pick: [
         'currentSong',

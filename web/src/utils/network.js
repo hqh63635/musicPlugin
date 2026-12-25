@@ -74,6 +74,12 @@ const requestRules = [
       Referer: 'https://meting.api.redcha.cn/',
     },
   },
+  // 安妮 QQ 源的海棠网关：签名按上游真实路径计算，前缀要原样换成 /v1
+  {
+    proxyPrefix: '/haitang-gw',
+    upstreamOrigins: ['https://musicserver.haitangw.cc/v1'],
+    nativeTarget: 'https://musicserver.haitangw.cc/v1',
+  },
 ];
 
 const isProxyRequest = (url, proxyPrefix) =>

@@ -105,8 +105,8 @@ export async function downloadSong(song, { quality = 'standard', sources = [], o
     }
   }
 
-  // 网易云兜底源拿到的地址可直接下载，优先尝试
-  const tryList = [...new Set(['meting', ...sources.filter(Boolean), 'zq', 'changqing'])];
+  // 安妮 QQ 给的是 320k/无损真链，优先尝试
+  const tryList = [...new Set(['anney', ...sources.filter(Boolean), 'meting', 'zq', 'changqing'])];
   let lastError = null;
   for (const source of tryList) {
     try {
